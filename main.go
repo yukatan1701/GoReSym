@@ -435,7 +435,7 @@ func TextToJson(key string, text string) string {
 
 var Version = "dev-local-build"
 
-// writeTypeHashes saves one record per recovered type descriptor.
+// writeTypeHashes saves recovered type names and sizes keyed by runtime hash.
 func writeTypeHashes(input, output string, metadata ExtractMetadata) error {
 	inputInfo, err := os.Stat(input)
 	if err != nil {
@@ -445,23 +445,22 @@ func writeTypeHashes(input, output string, metadata ExtractMetadata) error {
 		return fmt.Errorf("the type hash output file is the input binary")
 	}
 
-	type typeHash struct {
+	type typeInfo struct {
 		Name string `json:"name"`
-		Hash uint32 `json:"hash"`
 		Size uint64 `json:"size"`
 	}
-	records := make([]typeHash, 0)
-	seen := make(map[uint64]struct{})
+	records := make(map[uint32]typeInfo)
 	for _, types := range [][]objfile.Type{metadata.Types, metadata.Interfaces} {
 		for _, typ := range types {
 			if !typ.IsRuntimeType() {
 				continue
 			}
-			if _, exists := seen[typ.VA]; exists {
-				continue
+			info := typeInfo{Name: typ.Str, Size: typ.Size}
+			if previous, exists := records[typ.Hash]; exists && previous != info {
+				return fmt.Errorf("type hash %d is shared by %q (%d bytes) and %q (%d bytes)",
+					typ.Hash, previous.Name, previous.Size, info.Name, info.Size)
 			}
-			seen[typ.VA] = struct{}{}
-			records = append(records, typeHash{Name: typ.Str, Hash: typ.Hash, Size: typ.Size})
+			records[typ.Hash] = info
 		}
 	}
 
