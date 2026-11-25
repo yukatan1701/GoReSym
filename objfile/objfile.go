@@ -260,13 +260,23 @@ func (e *Entry) PCLineTable(versionOverride string, knownPclntabVA uint64, known
 	return ch, nil
 }
 
+// runtimeMinorVersion reduces a toolchain version such as 1.28rc1 or 1.28.1 to 1.28.
+func runtimeMinorVersion(version string) string {
+	version = strings.TrimPrefix(strings.TrimPrefix(version, "devel "), "go")
+	dot := strings.IndexByte(version, '.')
+	if dot < 0 {
+		return version
+	}
+	end := dot + 1
+	for end < len(version) && version[end] >= '0' && version[end] <= '9' {
+		end++
+	}
+	return version[:end]
+}
+
 func (e *Entry) ModuleDataTable(pclntabVA uint64, runtimeVersion string, layoutVersion string, is64bit bool, littleendian bool) (secStart uint64, moduleData *ModuleData, err error) {
 	moduleData = &ModuleData{}
-	// Major version only, 1.15.5 -> 1.15
-	parts := strings.Split(runtimeVersion, ".")
-	if len(parts) >= 2 {
-		runtimeVersion = parts[0] + "." + parts[1]
-	}
+	runtimeVersion = runtimeMinorVersion(runtimeVersion)
 
 	var runtimeVersions []string
 	if runtimeVersion == "" || runtimeVersion == "unknown" {
@@ -300,7 +310,7 @@ func (e *Entry) ModuleDataTable(pclntabVA uint64, runtimeVersion string, layoutV
 
 		for _, runtimeVersion := range runtimeVersions {
 			switch runtimeVersion {
-			case "1.26", "1.25", "1.24", "1.23", "1.22", "1.21", "1.20", "1.19", "1.18":
+			case "1.28", "1.27", "1.26", "1.25", "1.24", "1.23", "1.22", "1.21", "1.20", "1.19", "1.18":
 				// Parse moduledata using generic layout-based parser
 				mdIntermediate, err := parseModuleDataGeneric(moduleDataCandidate.Moduledata, runtimeVersion, layoutVersion, is64bit, littleendian)
 				if err != nil {
@@ -548,7 +558,7 @@ func (e *Entry) readRTypeName(runtimeVersion string, typeFlags tflag, namePtr ui
 		fallthrough
 	case "1.25":
 		fallthrough
-	case "1.26":
+	case "1.26", "1.27", "1.28":
 		flag_raw, err := e.raw.read_memory(namePtr, 1)
 		if err != nil {
 			return "", "", fmt.Errorf("Failed to read name")
@@ -609,7 +619,7 @@ func (e *Entry) ReadPointerSizeMem(addr uint64, is64bit bool, littleendian bool)
 	}
 
 	deref, err := e.raw.read_memory(addr, ptrSize)
-	if err != nil {
+	if err != nil || uint64(len(deref)) < ptrSize {
 		return 0, fmt.Errorf("Failed to dereference pointer memory")
 	}
 
@@ -1168,7 +1178,7 @@ func (e *Entry) ParseType_impl(runtimeVersion string, moduleData *ModuleData, ty
 			fallthrough
 		case "1.25":
 			fallthrough
-		case "1.26":
+		case "1.26", "1.27", "1.28":
 			var methodsStartAddr uint64 = typeAddress + uint64(_type.baseSize) + ptrSize
 			var methods GoSlice64 = GoSlice64{}
 			if is64bit {
@@ -1339,7 +1349,7 @@ func (e *Entry) ParseType_impl(runtimeVersion string, moduleData *ModuleData, ty
 			fallthrough
 		case "1.25":
 			fallthrough
-		case "1.26":
+		case "1.26", "1.27", "1.28":
 			// type structType struct {
 			// 	rtype
 			// 	pkgPath name // pointer
@@ -1482,11 +1492,7 @@ func (e *Entry) ParseType_impl(runtimeVersion string, moduleData *ModuleData, ty
 }
 
 func (e *Entry) ParseType(runtimeVersion string, moduleData *ModuleData, typeAddress uint64, is64bit bool, littleendian bool) (_type []Type, err error) {
-	// Major version only, 1.15.5 -> 1.15
-	parts := strings.Split(runtimeVersion, ".")
-	if len(parts) >= 2 {
-		runtimeVersion = parts[0] + "." + parts[1]
-	}
+	runtimeVersion = runtimeMinorVersion(runtimeVersion)
 
 	m := orderedmap.NewOrderedMap()
 
@@ -1506,17 +1512,17 @@ func (e *Entry) ParseType(runtimeVersion string, moduleData *ModuleData, typeAdd
 }
 
 func (e *Entry) ParseTypeLinks(runtimeVersion string, moduleData *ModuleData, is64bit bool, littleendian bool) (types []Type, err error) {
-	// Major version only, 1.15.5 -> 1.15
-	parts := strings.Split(runtimeVersion, ".")
-	if len(parts) >= 2 {
-		runtimeVersion = parts[0] + "." + parts[1]
-	}
+	runtimeVersion = runtimeMinorVersion(runtimeVersion)
 
 	var ptrSize uint64 = 0
 	if is64bit {
 		ptrSize = 8
 	} else {
 		ptrSize = 4
+	}
+
+	if moduleData.Typedesclen != 0 {
+		return e.parseTypeDescriptors(runtimeVersion, moduleData, ptrSize, is64bit, littleendian)
 	}
 
 	// Handle legacy layout first (1.5, 1.6). The typelinks is a pointer array
@@ -1561,11 +1567,7 @@ func (e *Entry) ParseTypeLinks(runtimeVersion string, moduleData *ModuleData, is
 }
 
 func (e *Entry) ParseITabLinks(runtimeVersion string, moduleData *ModuleData, is64bit bool, littleendian bool) (types []Type, err error) {
-	// Major version only, 1.15.5 -> 1.15
-	parts := strings.Split(runtimeVersion, ".")
-	if len(parts) >= 2 {
-		runtimeVersion = parts[0] + "." + parts[1]
-	}
+	runtimeVersion = runtimeMinorVersion(runtimeVersion)
 
 	var ptrSize uint64 = 0
 	if is64bit {
@@ -1574,47 +1576,56 @@ func (e *Entry) ParseITabLinks(runtimeVersion string, moduleData *ModuleData, is
 		ptrSize = 4
 	}
 
+	if moduleData.Itabsize != 0 {
+		return e.parseInlineITabs(runtimeVersion, moduleData, ptrSize, is64bit, littleendian)
+	}
+
 	for i := 0; i < int(moduleData.ITablinks.Len); i++ {
 		itabAddr, err := e.ReadPointerSizeMem(uint64(moduleData.ITablinks.Data)+ptrSize*uint64(i), is64bit, littleendian)
 		if err != nil {
 			continue
 		}
 
-		interfaceAddr, err := e.ReadPointerSizeMem(itabAddr, is64bit, littleendian)
-		if err != nil {
-			continue
-		}
-
-		typeAddr, err := e.ReadPointerSizeMem(itabAddr+ptrSize, is64bit, littleendian)
-		if err != nil {
-			continue
-		}
-
-		// type itab struct {
-		// 	inter *interfacetype
-		// 	_type *_type
-		// 	hash  uint32 // copy of _type.hash. Used for type switches.
-		// 	_     [4]byte
-		// 	fun   [1]uintptr // variable sized. fun[0]==0 means _type does not implement inter.
-		// }
-		parsed, err := e.ParseType(runtimeVersion, moduleData, interfaceAddr, is64bit, littleendian)
-		if err == nil {
-			types = append(types, parsed...)
-		}
-
-		parsed2, err2 := e.ParseType(runtimeVersion, moduleData, typeAddr, is64bit, littleendian)
-		if err2 == nil {
-			types = append(types, parsed2...)
-		}
-
-		// the interface itself, we need to insert as a type. We'll name it after its interface + its implementing type, the 0th of each parsed array
-		if err == nil && err2 == nil && len(parsed) > 0 && len(parsed2) > 0 {
-			interfaceName := parsed[0].Str
-			implementerName := parsed2[0].Str
-			types = append(types, Type{VA: itabAddr, Str: fmt.Sprintf("interface_%s_impl_%s", interfaceName, implementerName), Kind: Interface.String()})
-		}
+		types = append(types, e.parseITab(runtimeVersion, moduleData, itabAddr, ptrSize, is64bit, littleendian)...)
 	}
 	return types, nil
+}
+
+func (e *Entry) parseITab(runtimeVersion string, moduleData *ModuleData, itabAddr, ptrSize uint64, is64bit, littleendian bool) (types []Type) {
+	interfaceAddr, err := e.ReadPointerSizeMem(itabAddr, is64bit, littleendian)
+	if err != nil {
+		return nil
+	}
+
+	typeAddr, err := e.ReadPointerSizeMem(itabAddr+ptrSize, is64bit, littleendian)
+	if err != nil {
+		return nil
+	}
+
+	// type itab struct {
+	// 	inter *interfacetype
+	// 	_type *_type
+	// 	hash  uint32 // copy of _type.hash. Used for type switches.
+	// 	_     [4]byte
+	// 	fun   [1]uintptr // variable sized. fun[0]==0 means _type does not implement inter.
+	// }
+	parsed, err := e.ParseType(runtimeVersion, moduleData, interfaceAddr, is64bit, littleendian)
+	if err == nil {
+		types = append(types, parsed...)
+	}
+
+	parsed2, err2 := e.ParseType(runtimeVersion, moduleData, typeAddr, is64bit, littleendian)
+	if err2 == nil {
+		types = append(types, parsed2...)
+	}
+
+	// the interface itself, we need to insert as a type. We'll name it after its interface + its implementing type, the 0th of each parsed array
+	if err == nil && err2 == nil && len(parsed) > 0 && len(parsed2) > 0 {
+		interfaceName := parsed[0].Str
+		implementerName := parsed2[0].Str
+		types = append(types, Type{VA: itabAddr, Str: fmt.Sprintf("interface_%s_impl_%s", interfaceName, implementerName), Kind: Interface.String()})
+	}
+	return types
 }
 
 func (e *Entry) Text() (uint64, []byte, error) {

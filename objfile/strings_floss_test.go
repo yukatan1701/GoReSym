@@ -34,6 +34,10 @@ func TestExtractStrings_CompareWithFLOSS(t *testing.T) {
 		}
 	}
 
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("Failed to read FLOSS reference: %v", err)
+	}
+
 	t.Logf("FLOSS reference contains %d strings", len(flossStrings))
 
 	// Extract strings using GoReSym

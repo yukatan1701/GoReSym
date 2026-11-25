@@ -11,7 +11,7 @@ import (
 	_ "net/http/pprof"
 )
 
-var versions = []string{"126", "125", "124", "123", "122", "121", "120", "119", "118", "117", "116", "115", "114", "113", "112", "111", "110", "19", "18", "17", "16", "15"}
+var versions = []string{"128", "127", "126", "125", "124", "123", "122", "121", "120", "119", "118", "117", "116", "115", "114", "113", "112", "111", "110", "19", "18", "17", "16", "15"}
 var fileNames = []string{"testproject_lin", "testproject_lin_32", "testproject_lin_stripped", "testproject_lin_stripped_32", "testproject_mac", "testproject_mac_stripped", "testproject_win_32.exe", "testproject_win_stripped_32.exe", "testproject_win_stripped.exe", "testproject_win.exe"}
 
 func TestAllVersions(t *testing.T) {
@@ -55,9 +55,14 @@ func TestAllVersions(t *testing.T) {
 				}
 
 				if v != "15" && v != "16" {
+					interfaceName := "io.Writer"
+					if v == "127" || v == "128" {
+						// Recent linkers can omit io.Writer from this fixture.
+						interfaceName = "fmt.State"
+					}
 					found_interface := false
 					for _, typ := range data.Types {
-						if typ.Str == "io.Writer" && typ.Kind == "Interface" {
+						if typ.Str == interfaceName && typ.Kind == "Interface" {
 							found_interface = true
 							if !strings.Contains(typ.Reconstructed, "Write([]uint8) (int, error)") {
 								t.Errorf("Go %s interface method name recovery failed", v)

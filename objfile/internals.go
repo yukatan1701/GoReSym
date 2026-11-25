@@ -158,6 +158,11 @@ type ModuleData struct {
 	Typelinks GoSlice64 // points to metadata about offsets into types for structures and other types
 	ITablinks GoSlice64 // points to metadata about offsets into types for interfaces
 
+	// Go 1.27+ stores type descriptors and itabs in contiguous ranges.
+	Typedesclen uint64 `json:",omitempty"`
+	Itaboffset  uint64 `json:",omitempty"`
+	Itabsize    uint64 `json:",omitempty"`
+
 	// Some versions of go with 1.2 moduledata use a slice instead of the types + offset typelinks list
 	LegacyTypes GoSlice64
 }

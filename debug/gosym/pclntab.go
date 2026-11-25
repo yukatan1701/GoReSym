@@ -264,7 +264,9 @@ func (t *LineTable) parsePclnTab(versionOverride string) {
 	t.Version = possibleVersion
 
 	if len(versionOverride) > 0 {
-		if strings.Contains(versionOverride, "1.26") ||
+		if strings.Contains(versionOverride, "1.28") ||
+			strings.Contains(versionOverride, "1.27") ||
+			strings.Contains(versionOverride, "1.26") ||
 			strings.Contains(versionOverride, "1.25") ||
 			strings.Contains(versionOverride, "1.24") ||
 			strings.Contains(versionOverride, "1.23") ||
