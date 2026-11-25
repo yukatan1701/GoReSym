@@ -730,6 +730,8 @@ func (e *Entry) ParseType_impl(runtimeVersion string, moduleData *ModuleData, ty
 	// Create Type object
 	_type = &Type{
 		VA:       typeAddress,
+		Hash:     rtype.Hash,
+		Size:     rtype.Size,
 		Str:      name,
 		CStr:     typename_to_c(name),
 		Kind:     ((Kind)(rtype.Kind & 0x1f)).String(),

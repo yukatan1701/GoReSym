@@ -135,6 +135,8 @@ type typeOff int32
 // this lets us return a single type, even though rtypes change between go version
 type Type struct {
 	VA             uint64
+	Hash           uint32 `json:"-"`
+	Size           uint64 `json:"-"`
 	Str            string
 	CStr           string
 	Kind           string
@@ -146,6 +148,11 @@ type Type struct {
 	baseSize uint16
 	kindEnum Kind
 	flags    tflag
+}
+
+// IsRuntimeType reports whether this entry describes a runtime type descriptor.
+func (t Type) IsRuntimeType() bool {
+	return t.baseSize != 0
 }
 
 // This is a general structure that just holds the fields I care about

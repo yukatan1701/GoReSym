@@ -435,6 +435,43 @@ func TextToJson(key string, text string) string {
 
 var Version = "dev-local-build"
 
+// writeTypeHashes saves one record per recovered type descriptor.
+func writeTypeHashes(input, output string, metadata ExtractMetadata) error {
+	inputInfo, err := os.Stat(input)
+	if err != nil {
+		return err
+	}
+	if outputInfo, err := os.Stat(output); err == nil && os.SameFile(inputInfo, outputInfo) {
+		return fmt.Errorf("the type hash output file is the input binary")
+	}
+
+	type typeHash struct {
+		Name string `json:"name"`
+		Hash uint32 `json:"hash"`
+		Size uint64 `json:"size"`
+	}
+	records := make([]typeHash, 0)
+	seen := make(map[uint64]struct{})
+	for _, types := range [][]objfile.Type{metadata.Types, metadata.Interfaces} {
+		for _, typ := range types {
+			if !typ.IsRuntimeType() {
+				continue
+			}
+			if _, exists := seen[typ.VA]; exists {
+				continue
+			}
+			seen[typ.VA] = struct{}{}
+			records = append(records, typeHash{Name: typ.Str, Hash: typ.Hash, Size: typ.Size})
+		}
+	}
+
+	data, err := json.MarshalIndent(records, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(output, append(data, '\n'), 0644)
+}
+
 func main() {
 	stdout := bufio.NewWriter(os.Stdout)
 	defer stdout.Flush()
@@ -451,6 +488,7 @@ func main() {
 	versionOverride := flag.String("v", "", "Override the automated version detection, ex: 1.17. If this is wrong, parsing may fail or produce nonsense")
 	humanView := flag.Bool("human", false, "Human view, print information flat rather than json, some information is omitted for clarity")
 	printStrings := flag.Bool("strings", false, "Extract embedded Go strings from binary")
+	typeHashes := flag.String("typehashes", "", "Write recovered type names, hashes, and sizes to a JSON file")
 	flag.Parse()
 
 	if *about {
@@ -469,15 +507,24 @@ func main() {
 		os.Exit(1)
 	}
 
-	metadata, err := main_impl(flag.Arg(0), *printStdPkgs, *printFilePaths, *printTypes, *noPrintFunctions, *typeAddress, *versionOverride, *printStrings)
+	metadata, err := main_impl(flag.Arg(0), *printStdPkgs, *printFilePaths, *printTypes || *typeHashes != "", *noPrintFunctions, *typeAddress, *versionOverride, *printStrings)
 	if err != nil {
 		fmt.Println(TextToJson("error", fmt.Sprintf("Failed to parse file: %s", err)))
 		os.Exit(1)
-	} else {
-		if *humanView {
-			printForHuman(metadata)
-		} else {
-			fmt.Println(DataToJson((metadata)))
+	}
+	if *typeHashes != "" {
+		if err := writeTypeHashes(flag.Arg(0), *typeHashes, metadata); err != nil {
+			fmt.Println(TextToJson("error", fmt.Sprintf("Failed to write type hashes: %s", err)))
+			os.Exit(1)
 		}
+		if !*printTypes && *typeAddress == 0 {
+			metadata.Types = nil
+			metadata.Interfaces = nil
+		}
+	}
+	if *humanView {
+		printForHuman(metadata)
+	} else {
+		fmt.Println(DataToJson(metadata))
 	}
 }
