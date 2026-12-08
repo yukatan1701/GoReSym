@@ -490,7 +490,7 @@ func main() {
 	typeHashes := flag.String("typehashes", "", "Write recovered type names, hashes, and sizes to a JSON file")
 	flag.Parse()
 
-	if *about {
+	if *about && *typeHashes == "" {
 		fmt.Printf("Version: %s\n", Version)
 		fmt.Println("GoReSym is a Golang symbol recovery tool by Google's Mandiant FLARE team. Maintained by Stephen Eckels.")
 		fmt.Println("LICENSE MIT: https://github.com/mandiant/GoReSym/blob/master/LICENSE")
@@ -506,20 +506,23 @@ func main() {
 		os.Exit(1)
 	}
 
-	metadata, err := main_impl(flag.Arg(0), *printStdPkgs, *printFilePaths, *printTypes || *typeHashes != "", *noPrintFunctions, *typeAddress, *versionOverride, *printStrings)
-	if err != nil {
-		fmt.Println(TextToJson("error", fmt.Sprintf("Failed to parse file: %s", err)))
-		os.Exit(1)
-	}
 	if *typeHashes != "" {
+		metadata, err := main_impl(flag.Arg(0), false, false, true, true, *typeAddress, *versionOverride, false)
+		if err != nil {
+			fmt.Println(TextToJson("error", fmt.Sprintf("Failed to parse file: %s", err)))
+			os.Exit(1)
+		}
 		if err := writeTypeHashes(flag.Arg(0), *typeHashes, metadata); err != nil {
 			fmt.Println(TextToJson("error", fmt.Sprintf("Failed to write type hashes: %s", err)))
 			os.Exit(1)
 		}
-		if !*printTypes && *typeAddress == 0 {
-			metadata.Types = nil
-			metadata.Interfaces = nil
-		}
+		return
+	}
+
+	metadata, err := main_impl(flag.Arg(0), *printStdPkgs, *printFilePaths, *printTypes, *noPrintFunctions, *typeAddress, *versionOverride, *printStrings)
+	if err != nil {
+		fmt.Println(TextToJson("error", fmt.Sprintf("Failed to parse file: %s", err)))
+		os.Exit(1)
 	}
 	if *humanView {
 		printForHuman(metadata)

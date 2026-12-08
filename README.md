@@ -75,7 +75,7 @@ Here are all the available flags:
 * `-p` ("paths", optional) flag will print any file paths embedded in the `pclntab`.
 * `-t` ("types", optional) flag will print Go type names.
 * `-strings` (optional) flag will extract embedded Go strings from the binary by analyzing the string internment table.
-* `-typehashes <file>` writes a JSON object keyed by the runtime's 32-bit type hash in decimal. Each value contains `name` and `size` in bytes. If a hash maps to different names or sizes, the command reports a collision. For example, run `GoReSym -typehashes types.json ./program`.
+* `-typehashes <file>` writes a JSON object keyed by the runtime's 32-bit type hash in decimal. Each value contains `name` and `size` in bytes. If a hash maps to different names or sizes, the command reports a collision. On success, the command exits without printing the usual report. For example, run `GoReSym -typehashes types.json ./program`.
 * `-m <virtual address>` ("manual", optional) flag will dump the `RTYPE` structure recursively at the given virtual address
 * `-v <version string>` ("version", optional) flag will override automated version detection and use the provided version. This is needed for some stripped binaries. Type parsing will fail if the version is not accurate.
 * `-human` (optional) flag will print a flat text listing instead of JSON. Especially useful when printing structure and interface types.
