@@ -13,24 +13,13 @@ func alignUp(value, alignment uint64) uint64 {
 }
 
 func (e *Entry) parseTypeDescriptors(version string, md *ModuleData, ptrSize uint64, is64bit, littleendian bool) ([]Type, error) {
-	if md.Types > md.ETypes || md.Typedesclen > md.ETypes-md.Types || md.Types%ptrSize != 0 {
-		return nil, fmt.Errorf("invalid type descriptor range")
-	}
-
-	// runtime.types occupies the first pointer-sized word.
 	parsed := orderedmap.NewOrderedMap()
-	for offset := ptrSize; offset < md.Typedesclen; {
-		addr := md.Types + offset
-		size, err := e.typeDescriptorSize(version, addr, is64bit, littleendian)
-		if err != nil || size > md.Typedesclen-offset {
-			return nil, fmt.Errorf("invalid type descriptor at %#x", addr)
-		}
+	err := e.walkTypeDescriptors(version, md, ptrSize, is64bit, littleendian, func(addr uint64) error {
 		e.ParseType_impl(version, md, addr, is64bit, littleendian, parsed)
-		next := offset + size
-		if next == md.Typedesclen {
-			break
-		}
-		offset = alignUp(next, ptrSize)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	types := make([]Type, 0, parsed.Len())
@@ -38,6 +27,30 @@ func (e *Entry) parseTypeDescriptors(version string, md *ModuleData, ptrSize uin
 		types = append(types, el.Value.(Type))
 	}
 	return types, nil
+}
+
+func (e *Entry) walkTypeDescriptors(version string, md *ModuleData, ptrSize uint64, is64bit, littleendian bool, visit func(uint64) error) error {
+	if md.Types > md.ETypes || md.Typedesclen > md.ETypes-md.Types || md.Types%ptrSize != 0 {
+		return fmt.Errorf("invalid type descriptor range")
+	}
+
+	// runtime.types occupies the first pointer-sized word.
+	for offset := ptrSize; offset < md.Typedesclen; {
+		addr := md.Types + offset
+		size, err := e.typeDescriptorSize(version, addr, is64bit, littleendian)
+		if err != nil || size > md.Typedesclen-offset {
+			return fmt.Errorf("invalid type descriptor at %#x", addr)
+		}
+		if err := visit(addr); err != nil {
+			return err
+		}
+		next := offset + size
+		if next == md.Typedesclen {
+			break
+		}
+		offset = alignUp(next, ptrSize)
+	}
+	return nil
 }
 
 // typeDescriptorSize follows internal/abi.Type.DescriptorSize for Go 1.27 and 1.28.
@@ -114,14 +127,26 @@ func (e *Entry) typeDescriptorSize(version string, addr uint64, is64bit, littlee
 }
 
 func (e *Entry) parseInlineITabs(version string, md *ModuleData, ptrSize uint64, is64bit, littleendian bool) ([]Type, error) {
+	var types []Type
+	err := e.walkInlineITabs(version, md, ptrSize, is64bit, littleendian, func(addr uint64) error {
+		types = append(types, e.parseITab(version, md, addr, ptrSize, is64bit, littleendian)...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return types, nil
+}
+
+func (e *Entry) walkInlineITabs(version string, md *ModuleData, ptrSize uint64, is64bit, littleendian bool, visit func(uint64) error) error {
 	if md.Types > md.ETypes || md.Itaboffset > md.ETypes-md.Types ||
 		md.Itabsize > md.ETypes-md.Types-md.Itaboffset {
-		return nil, fmt.Errorf("invalid itab range")
+		return fmt.Errorf("invalid itab range")
 	}
 
 	layout := getRtypeLayout(version)
 	if layout == nil {
-		return nil, fmt.Errorf("unknown runtime version: %s", version)
+		return fmt.Errorf("unknown runtime version: %s", version)
 	}
 	typeSize := uint64(layout.BaseSize32)
 	if is64bit {
@@ -129,34 +154,35 @@ func (e *Entry) parseInlineITabs(version string, md *ModuleData, ptrSize uint64,
 	}
 	start := md.Types + md.Itaboffset
 	funOffset := alignUp(2*ptrSize+4, ptrSize)
-	var types []Type
 	for offset := uint64(0); offset < md.Itabsize; {
 		addr := start + offset
 		remaining := md.Itabsize - offset
 		if remaining < funOffset+ptrSize {
-			return nil, fmt.Errorf("truncated itab at %#x", addr)
+			return fmt.Errorf("truncated itab at %#x", addr)
 		}
 
 		fun, err := e.ReadPointerSizeMem(addr+funOffset, is64bit, littleendian)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		count := uint64(1)
 		if fun != 0 {
 			inter, err := e.ReadPointerSizeMem(addr, is64bit, littleendian)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			count, err = e.ReadPointerSizeMem(inter+typeSize+2*ptrSize, is64bit, littleendian)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if count == 0 || count > (remaining-funOffset)/ptrSize {
-				return nil, fmt.Errorf("invalid method count for itab at %#x", addr)
+				return fmt.Errorf("invalid method count for itab at %#x", addr)
 			}
 		}
-		types = append(types, e.parseITab(version, md, addr, ptrSize, is64bit, littleendian)...)
+		if err := visit(addr); err != nil {
+			return err
+		}
 		offset += funOffset + count*ptrSize
 	}
-	return types, nil
+	return nil
 }

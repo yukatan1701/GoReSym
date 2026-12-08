@@ -436,7 +436,7 @@ func TextToJson(key string, text string) string {
 var Version = "dev-local-build"
 
 // writeTypeHashes saves recovered type names and sizes keyed by runtime hash.
-func writeTypeHashes(input, output string, metadata ExtractMetadata) error {
+func writeTypeHashes(input, output string, address int, versionOverride string) error {
 	inputInfo, err := os.Stat(input)
 	if err != nil {
 		return err
@@ -450,17 +450,44 @@ func writeTypeHashes(input, output string, metadata ExtractMetadata) error {
 		Size uint64 `json:"size"`
 	}
 	records := make(map[uint32]typeInfo)
-	for _, types := range [][]objfile.Type{metadata.Types, metadata.Interfaces} {
-		for _, typ := range types {
-			if !typ.IsRuntimeType() {
-				continue
+	visit := func(hash uint32, name string, size uint64) error {
+		info := typeInfo{Name: name, Size: size}
+		if previous, exists := records[hash]; exists && previous != info {
+			return fmt.Errorf("type hash %d is shared by %q (%d bytes) and %q (%d bytes)",
+				hash, previous.Name, previous.Size, info.Name, info.Size)
+		}
+		records[hash] = info
+		return nil
+	}
+	version := versionOverride
+	if version == "" {
+		if info, err := buildinfo.ReadFile(input); err == nil {
+			version = info.GoVersion
+		}
+	}
+
+	file, err := objfile.Open(input)
+	if err != nil {
+		return err
+	}
+	handled, err := file.VisitTypeHashes(version, uint64(address), visit)
+	file.Close()
+	if err != nil {
+		return err
+	}
+	if !handled {
+		metadata, err := main_impl(input, false, false, true, true, address, versionOverride, false)
+		if err != nil {
+			return err
+		}
+		for _, types := range [][]objfile.Type{metadata.Types, metadata.Interfaces} {
+			for _, typ := range types {
+				if typ.IsRuntimeType() {
+					if err := visit(typ.Hash, typ.Str, typ.Size); err != nil {
+						return err
+					}
+				}
 			}
-			info := typeInfo{Name: typ.Str, Size: typ.Size}
-			if previous, exists := records[typ.Hash]; exists && previous != info {
-				return fmt.Errorf("type hash %d is shared by %q (%d bytes) and %q (%d bytes)",
-					typ.Hash, previous.Name, previous.Size, info.Name, info.Size)
-			}
-			records[typ.Hash] = info
 		}
 	}
 
@@ -507,12 +534,7 @@ func main() {
 	}
 
 	if *typeHashes != "" {
-		metadata, err := main_impl(flag.Arg(0), false, false, true, true, *typeAddress, *versionOverride, false)
-		if err != nil {
-			fmt.Println(TextToJson("error", fmt.Sprintf("Failed to parse file: %s", err)))
-			os.Exit(1)
-		}
-		if err := writeTypeHashes(flag.Arg(0), *typeHashes, metadata); err != nil {
+		if err := writeTypeHashes(flag.Arg(0), *typeHashes, *typeAddress, *versionOverride); err != nil {
 			fmt.Println(TextToJson("error", fmt.Sprintf("Failed to write type hashes: %s", err)))
 			os.Exit(1)
 		}
